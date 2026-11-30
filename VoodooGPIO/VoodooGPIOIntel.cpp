@@ -284,15 +284,18 @@ void VoodooGPIOIntel::intel_gpio_irq_mask_unmask(unsigned pin, bool mask) {
         reg = community->regs + community->ie_offset + gpp * 4;
         is = community->regs + community->is_offset + gpp * 4;
 
-        /* Clear interrupt status first to avoid unexpected interrupt */
-        writel(static_cast<UInt32>(BIT(gpp_offset)), is);
-
         value = readl(reg);
-        if (mask)
+        if (mask) {
             value &= ~BIT(gpp_offset);
-        else
+            writel(value, reg);
+            /* Clear interrupt status after masking to avoid re-latching while active */
+            writel(static_cast<UInt32>(BIT(gpp_offset)), is);
+        } else {
+            /* Clear interrupt status first to avoid unexpected interrupt */
+            writel(static_cast<UInt32>(BIT(gpp_offset)), is);
             value |= BIT(gpp_offset);
-        writel(value, reg);
+            writel(value, reg);
+        }
     }
 }
 
