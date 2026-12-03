@@ -24,11 +24,9 @@
  *
  *  gInHandler       > 0 while do_amd_gpio_irq_handler() is running.
  *  gHandlerEntries  number of times the handler was entered.
- *  gEoiRecoveries   number of swallowed deliveries repaired (exposed as the EoiRecoveries property).
  */
 static volatile SInt32 gInHandler = 0;
 static volatile SInt32 gHandlerEntries = 0;
-static UInt32 gEoiRecoveries = 0;
 
 OSDefineMetaClassAndStructors(VoodooGPIOAMD, VoodooGPIO);
 
@@ -360,11 +358,8 @@ IOReturn VoodooGPIOAMD::enableInterrupt(int pin) {
                 inFlight = true;
         }
 
-        if (!inFlight) {
+        if (!inFlight)
             this->amd_gpio_irq_eoi();
-            gEoiRecoveries++;
-            this->setProperty("EoiRecoveries", (unsigned long long)gEoiRecoveries, 32);
-        }
     }
 
     return ret;
@@ -485,9 +480,6 @@ bool VoodooGPIOAMD::start(IOService *provider) {
     memset(this->pinInterruptRefcons, 0, sizeof(void *) * this->npins);
 
     this->amd_gpio_irq_init();
-
-    this->setProperty("PatchVersion", "eoi-fix-1");
-    this->setProperty("EoiRecoveries", (unsigned long long)0, 32);
 
     this->registerService();
 
