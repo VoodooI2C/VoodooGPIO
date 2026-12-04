@@ -15,6 +15,11 @@
 #define REVID_MASK          GENMASK(31, 16)
 
 #define PADBAR              0x00c
+/*
+ * Default GPI_IS offset, used by most PCHs. Some move the register
+ * (Alder Lake-S: 0x200) and set intel_community::is_offset instead; a
+ * community that leaves is_offset at 0 falls back to this value in start().
+ */
 #define GPI_IS              0x100
 
 #define PADOWN_BITS         4
