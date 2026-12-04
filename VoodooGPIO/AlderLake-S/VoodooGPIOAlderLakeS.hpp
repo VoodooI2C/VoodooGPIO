@@ -11,6 +11,21 @@
 
 #include "../VoodooGPIOIntel.hpp"
 
+/*
+ * Alder Lake-S PCH GPIO controller (ACPI INTC1085 / INTC1056).
+ *
+ * Raptor Lake-S desktop and Raptor Lake-HX mobile platforms use the same PCH
+ * family and expose the controller under the same ACPI IDs, so this
+ * personality serves them as well (e.g. ASUS ROG Strix G814JI, i9-13980HX,
+ * which reports INTC1085).
+ *
+ * Pin, pad group and community data follow Linux
+ * drivers/pinctrl/intel/pinctrl-alderlake.c (adls_*).
+ *
+ * Note that the register layout differs from the LP parts: GPI_IS is at
+ * 0x200 instead of the legacy 0x100, so the communities set is_offset.
+ */
+
 #define ADL_S_PAD_OWN    0x0a0
 #define ADL_S_PADCFGLOCK    0x110
 #define ADL_S_HOSTSW_OWN    0x150
