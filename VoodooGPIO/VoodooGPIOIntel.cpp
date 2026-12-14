@@ -8,6 +8,15 @@
 //
 
 #include "VoodooGPIOIntel.hpp"
+#include <mach/mach_time.h>
+
+/*
+ * Interrupt storm breaker. A working touchpad delivers well under a hundred
+ * reports per second; anything above this threshold inside one window means
+ * the pending bit is never cleared and the handler is spinning.
+ */
+#define STORM_WINDOW_MS      100
+#define STORM_MAX_IN_WINDOW  200
 
 /* Offset from regs */
 #define REVID               0x000
@@ -99,6 +108,14 @@ IOVirtualAddress VoodooGPIOIntel::intel_get_padcfg(unsigned pin, unsigned reg) {
 
     community = intel_get_community(pin);
     if (!community)
+        return 0;
+
+    /*
+     * start() leaves pad_regs at 0 when the hardware PADBAR does not fit in
+     * the mapped window. Without this check the expression below would hand
+     * out a small offset from address 0 and the caller would dereference it.
+     */
+    if (!community->pad_regs)
         return 0;
 
     padno = pin_to_padno(community, pin);
@@ -244,6 +261,8 @@ SInt32 VoodooGPIOIntel::intel_gpio_to_pin(UInt32 offset,
     int i;
     for (i = 0; i < ncommunities; i++) {
         struct intel_community *comm = &communities[i];
+        if (!comm->pad_regs)
+            continue;
         int j;
         for (j = 0; j < comm->ngpps; j++) {
             struct intel_padgroup *pgrp = &comm->gpps[j];
@@ -291,7 +310,7 @@ void VoodooGPIOIntel::intel_gpio_irq_mask_unmask(unsigned pin, bool mask) {
 
         value = readl(reg);
         if (mask) {
-            value &= ~BIT(gpp_offset);
+            value &= ~(BIT(gpp_offset));
             writel(value, reg);
             /* Clear interrupt status after masking to avoid re-latching while active */
             writel(static_cast<UInt32>(BIT(gpp_offset)), is);
@@ -326,10 +345,15 @@ bool VoodooGPIOIntel::intel_gpio_irq_set_type(unsigned pin, unsigned type) {
         return false;
     }
 
-    value = readl(reg);
-
-    /* Pmode of zero makes sure pin is muxed into the GPIO controller logic */
-    value &= ~(PADCFG0_RXEVCFG_MASK | PADCFG0_RXINV | PADCFG0_PMODE_MASK);
+    UInt32 current = readl(reg);
+    UInt32 mask = PADCFG0_RXEVCFG_MASK | PADCFG0_RXINV | PADCFG0_PMODE_MASK;
+    value = current & ~mask;
+    if (configureHostIRQ) {
+        // Route the input to the host GPIO controller rather than a direct IRQ.
+        mask |= PADCFG0_GPIORXDIS | PADCFG0_GPIOTXDIS | PADCFG0_GPIROUTIOXAPIC |
+                PADCFG0_GPIROUTSCI | PADCFG0_GPIROUTSMI | PADCFG0_GPIROUTNMI;
+        value = (current & ~mask) | PADCFG0_GPIOTXDIS;
+    }
 
     if ((type & IRQ_TYPE_EDGE_BOTH) == IRQ_TYPE_EDGE_BOTH) {
         value |= PADCFG0_RXEVCFG_EDGE_BOTH << PADCFG0_RXEVCFG_SHIFT;
@@ -345,8 +369,12 @@ bool VoodooGPIOIntel::intel_gpio_irq_set_type(unsigned pin, unsigned type) {
         value |= PADCFG0_RXEVCFG_DISABLED << PADCFG0_RXEVCFG_SHIFT;
     }
 
+    if (current == value)
+        return true;
+    if (configureHostIRQ && !intel_pad_is_unlocked(pin))
+        return false;
     writel(value, reg);
-    return true;
+    return !configureHostIRQ || ((readl(reg) ^ value) & mask) == 0;
 }
 
 bool VoodooGPIOIntel::intel_pinctrl_add_padgroups(intel_community *community) {
@@ -400,10 +428,9 @@ bool VoodooGPIOIntel::intel_pinctrl_add_padgroups(intel_community *community) {
 }
 
 bool VoodooGPIOIntel::intel_pinctrl_should_save(unsigned pin) {
-    if (!(intel_pad_owned_by_host(pin) && intel_pad_is_unlocked(pin)))
-        return false;
-
     struct intel_community *community = intel_get_community(pin);
+    if (!community || !community->pad_regs || !intel_pad_owned_by_host(pin) || !intel_pad_is_unlocked(pin))
+        return false;
 
     unsigned communityidx = pin - community->pin_base;
 
@@ -461,7 +488,7 @@ void VoodooGPIOIntel::intel_pinctrl_suspend() {
             continue;
 
         val = readl(padcfg);
-        pads[i].padcfg0 = val & ~PADCFG0_GPIORXSTATE;
+        pads[i].padcfg0 = val & ~(PADCFG0_GPIORXSTATE);
 
         padcfg = intel_get_padcfg(desc->number, PADCFG1);
         if (!padcfg)
@@ -478,9 +505,9 @@ void VoodooGPIOIntel::intel_pinctrl_suspend() {
     struct intel_community_context *communityContexts = context.communities;
     for (int i = 0; i < ncommunities; i++) {
         struct intel_community *community = &communities[i];
-        IOVirtualAddress base = 0;
-
-        base = community->regs + community->ie_offset;
+        if (!community->pad_regs)
+            continue;
+        IOVirtualAddress base = community->regs + community->ie_offset;
         for (unsigned int gpp = 0; gpp < community->ngpps; gpp++)
             communityContexts[i].intmask[gpp] = readl(base + gpp * 4);
 
@@ -493,6 +520,8 @@ void VoodooGPIOIntel::intel_pinctrl_suspend() {
 void VoodooGPIOIntel::intel_gpio_irq_init() {
     for (size_t i = 0; i < ncommunities; i++) {
         struct intel_community *community = &communities[i];
+        if (!community->pad_regs)
+            continue;
         IOVirtualAddress base = community->regs;
 
         for (unsigned gpp = 0; gpp < community->ngpps; gpp++) {
@@ -551,7 +580,7 @@ void VoodooGPIOIntel::intel_pinctrl_resume() {
         if (!padcfg)
             continue;
 
-        val = readl(padcfg) & ~PADCFG0_GPIORXSTATE;
+        val = readl(padcfg) & ~(PADCFG0_GPIORXSTATE);
         if (val != pads[i].padcfg0)
             writel(pads[i].padcfg0, padcfg);
 
@@ -576,9 +605,9 @@ void VoodooGPIOIntel::intel_pinctrl_resume() {
     struct intel_community_context *communityContexts = context.communities;
     for (int i = 0; i < ncommunities; i++) {
         struct intel_community *community = &communities[i];
-        IOVirtualAddress base = 0;
-
-        base = community->regs + community->ie_offset;
+        if (!community->pad_regs)
+            continue;
+        IOVirtualAddress base = community->regs + community->ie_offset;
         for (unsigned int gpp = 0; gpp < community->ngpps; gpp++) {
             writel(communityContexts[i].intmask[gpp], base + gpp * 4);
         }
@@ -673,7 +702,29 @@ bool VoodooGPIOIntel::start(IOService *provider) {
         /* Read offset of the pad configuration registers */
         UInt32 padbar = readl(regs + PADBAR);
 
-        community->pad_regs = regs + padbar;
+        /*
+         * PADBAR comes straight from the hardware. If the community is not
+         * mapped to the real controller, it reads as 0 or 0xffffffff and
+         * every later pad register access would dereference an address far
+         * outside the mapped window. Refuse to derive pad_regs in that case;
+         * intel_get_padcfg() returns 0 for a community without pad_regs and
+         * its callers already skip those pins.
+         */
+        IOByteCount mappedLength = community->mmap->getLength();
+        UInt64 padAreaEnd = (UInt64)padbar + community->npins * 0x10;
+        if (community->expected_padbar) {
+            char key[32];
+            snprintf(key, sizeof(key), "PADBAR%u", community->barno);
+            setProperty(key, padbar, 32);
+        }
+        if (!padbar || padAreaEnd > mappedLength ||
+            (community->expected_padbar && padbar != community->expected_padbar)) {
+            IOLog("%s::Community %d PADBAR 0x%08x does not fit in 0x%llx bytes, pad registers left unmapped\n",
+                  getName(), i, padbar, (unsigned long long)mappedLength);
+            community->pad_regs = 0;
+        } else {
+            community->pad_regs = regs + padbar;
+        }
 
         if (!intel_pinctrl_add_padgroups(community)) {
             IOLog("%s::Error adding padgroups to community %d\n", getName(), i);
@@ -790,7 +841,7 @@ void VoodooGPIOIntel::stop(IOService *provider) {
 }
 
 IOReturn VoodooGPIOIntel::setPowerState(unsigned long powerState, IOService *whatDevice) {
-    if (whatDevice != this)
+    if (whatDevice != this || (configureHostIRQ && !registered_pin_list->getCount()))
         return kIOPMAckImplied;
 
     if (powerState == 0) {
@@ -1025,12 +1076,32 @@ IOReturn VoodooGPIOIntel::setInterruptTypeForPin(int pin, int type) {
         return kIOReturnNoInterrupt;
 
     unsigned communityidx = hw_pin - community->pin_base;
+    if (configureHostIRQ && !intel_pad_owned_by_host(hw_pin))
+        return kIOReturnNoInterrupt;
+    if (!intel_gpio_irq_set_type(hw_pin, type) && configureHostIRQ)
+        return kIOReturnNoInterrupt;
     community->interruptTypes[communityidx] = type;
-    intel_gpio_irq_set_type(hw_pin, type);
     return kIOReturnSuccess;
 }
 
 void VoodooGPIOIntel::InterruptOccurred(void *refCon, IOService *nub, int source) {
+    if (configureHostIRQ) {
+        if (stormDisabled)
+            return;
+
+        uint64_t now = mach_absolute_time();
+        const uint64_t windowTicks = (uint64_t)STORM_WINDOW_MS * 1000000ULL;
+        if (!stormWindowStart || now - stormWindowStart > windowTicks) {
+            stormWindowStart = now;
+            stormCount = 0;
+        }
+        if (++stormCount > STORM_MAX_IN_WINDOW) {
+            stormDisabled = true;
+            getProvider()->disableInterrupt(0);
+            return;
+        }
+    }
+
     for (int i = 0; i < registered_pin_list->getCount(); i++) {
         if (OSNumber* registered_pin = OSDynamicCast(OSNumber, registered_pin_list->getObject(i))) {
             intel_gpio_pin_irq_handler(registered_pin->unsigned32BitValue());
