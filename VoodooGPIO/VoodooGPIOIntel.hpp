@@ -103,6 +103,7 @@ struct intel_community {
     unsigned gpp_num_padown_regs;
     size_t npins;
     unsigned features;
+    unsigned expected_padbar;
     struct intel_padgroup *gpps;
     size_t ngpps;
     bool gpps_alloc;
@@ -173,10 +174,23 @@ protected:
     size_t nfunctions;
     struct intel_community *communities;
     size_t ncommunities;
+    bool configureHostIRQ { false };
 
  private:
     struct intel_pinctrl_context context;
     UInt32 nInactiveCommunities;
+
+    /*
+     * Interrupt storm breaker. If the GPIO interrupt status register offset
+     * is wrong, a level triggered pad interrupt can never be cleared and the
+     * handler runs in a tight loop, which takes the machine down during boot.
+     * After too many invocations inside one window the provider interrupt is
+     * switched off so the system stays usable and the touchpad simply stops
+     * responding instead.
+     */
+    bool stormDisabled { false };
+    UInt32 stormCount { 0 };
+    uint64_t stormWindowStart { 0 };
 
     struct intel_community *intel_get_community(unsigned pin);
     struct intel_padgroup *intel_community_get_padgroup(struct intel_community *community, unsigned pin);
