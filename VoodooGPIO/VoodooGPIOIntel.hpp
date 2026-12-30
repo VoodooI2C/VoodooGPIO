@@ -11,6 +11,26 @@
 #define VoodooGPIOIntel_h
 #include "VoodooGPIO.hpp"
 
+#include <os/log.h>
+
+class IOTimerEventSource;
+
+/*
+ * Unified-logging handle for the GPIO driver.  Messages are default-level so
+ * the Unified Logging system keeps them in memory and on disk across reboots;
+ * os_log_create() must only be called from a safe (non-interrupt) context.
+ * Primary interrupt handlers stay silent here: os_log() drops the unified
+ * stream when interrupts/preemption are disabled.
+ */
+extern os_log_t gVoodooGPIOLog;
+void VoodooGPIOLogInit(void);
+
+#define VoodooGPIOLog(fmt, ...) \
+    do { \
+        if (gVoodooGPIOLog) \
+            os_log(gVoodooGPIOLog, fmt, ##__VA_ARGS__); \
+    } while (0)
+
 /**
  * struct intel_pingroup - Description about group of pins
  * @name: Name of the groups
@@ -106,6 +126,9 @@ struct intel_community {
     struct intel_padgroup *gpps;
     size_t ngpps;
     bool gpps_alloc;
+    /* Original table restored by stop() when gpps points at an allocated copy. */
+    struct intel_padgroup *gpps_source;
+    size_t ngpps_source;
     /* Reserved for the core driver */
     IOMemoryMap *mmap;
     IOVirtualAddress regs;
@@ -115,6 +138,9 @@ struct intel_community {
     OSObject **pinInterruptActionOwners;
     IOInterruptAction *pinInterruptAction;
     void **pinInterruptRefcons;
+    UInt8 *pinInterruptEnabled;
+    UInt32 *pinInterruptStormCounts;
+    AbsoluteTime *pinInterruptStormStarts;
 };
 
 struct intel_pad_context {
@@ -136,6 +162,7 @@ struct intel_pinctrl_context {
 /* Additional features supported by the hardware */
 #define PINCTRL_FEATURE_DEBOUNCE    1
 #define PINCTRL_FEATURE_1K_PD       2
+#define PINCTRL_FEATURE_3BIT_PAD_OWN 4
 
 /**
  * PIN_GROUP - Declare a pin group
@@ -174,9 +201,82 @@ protected:
     struct intel_community *communities;
     size_t ncommunities;
 
+    /*
+     * Optional platform hook run after all communities are mapped and their
+     * padgroups are prepared, but before interrupts are masked/cleared and
+     * before the service is published. Subclasses can use it to quiesce
+     * firmware-configured routes without racing client probe/registration.
+     */
+    virtual bool prepareInterruptHardware();
+
+    /* Return the @index-th memory range found in a device's _CRS buffer. */
+    static bool intel_crs_memory_range(IOACPIPlatformDevice *acpi, unsigned int index,
+                                       UInt64 *base, UInt64 *size);
+
+    /*
+     * Manual software interrupt self-test for bring-up diagnostics. It is
+     * registered on PTL but does NOT arm or fire automatically; the system
+     * boot must not be destabilized by a diagnostic. Runtime control is via
+     * sysctl kern.voodoo_gpio_selftest (read stage; write 0 stop, write N>0
+     * arm after max(N,1000) ms). Arming registers a dummy level-triggered
+     * IOInterruptEventSource on @pin, injects a synthetic pending bit, and
+     * triggers the registered parent IRQ path. Results are published as
+     * ptl-gpio-selftest-* properties on the provider.
+     */
+    void startInterruptSelfTest(int pin);
+
+public:
+    void triggerInterruptSelfTest(unsigned delay_ms);
+    UInt32 interruptSelfTestStage() const { return selftest_stage; }
+
+protected:
+    /* Opt-in for the new PTL IRQ path. Existing platforms keep the upstream path. */
+    bool extendedIrqPath = false;
+
  private:
     struct intel_pinctrl_context context;
     UInt32 nInactiveCommunities;
+    IOSimpleLock *storm_lock = nullptr;
+    IOSimpleLock *irq_state_lock = nullptr;
+    IOLock *irq_setup_lock = nullptr;
+    bool parent_irq_enabled = false;
+    bool command_gate_attached = false;
+
+    /*
+     * IRQ-context-safe copy of the registered hardware pins. registered_pin_list
+     * (OSArray) is only mutated from thread context under irq_setup_lock; this
+     * fixed-size array is the only pin table the primary interrupt handler
+     * reads, under irq_state_lock.
+     */
+    static const unsigned kIntelGPIOIrqPinMax = 64;
+    unsigned irq_registered_pins[kIntelGPIOIrqPinMax] = {};
+    unsigned irq_registered_count = 0;
+
+    IOTimerEventSource *selftest_timer = nullptr;
+    IOInterruptEventSource *selftest_irq = nullptr;
+    unsigned selftest_pin = 0;
+    volatile UInt32 selftest_active = 0;
+    volatile UInt32 selftest_pending = 0;
+    volatile UInt32 selftest_primary_entries = 0;
+    volatile UInt32 selftest_dispatch_count = 0;
+    volatile UInt32 selftest_action_count = 0;
+    volatile UInt32 selftest_enable_count = 0;
+    volatile UInt32 selftest_stage = 0;
+    UInt32 selftest_before_entries = 0;
+    UInt32 selftest_cause_ret = (UInt32)kIOReturnSuccess;
+    UInt32 selftest_fallback = 0;
+
+    void selftestTimerAction(OSObject *owner, IOTimerEventSource *sender);
+    void selftestInterruptAction(OSObject *owner, IOInterruptEventSource *sender, int count);
+    void selftestSetProperty(const char *key, unsigned long long value, unsigned int width = 32);
+    void selftestSetString(const char *key, const char *value);
+    void armInterruptSelfTest(unsigned delay);
+    void stopInterruptSelfTest();
+    IOReturn triggerInterruptSelfTestGated(OSObject *owner, void *arg0, void *arg1,
+                                           void *arg2, void *arg3);
+    IOReturn stopInterruptSelfTestGated(OSObject *owner, void *arg0, void *arg1,
+                                        void *arg2, void *arg3);
+    void unregisterInterruptSelfTest();
 
     struct intel_community *intel_get_community(unsigned pin);
     struct intel_padgroup *intel_community_get_padgroup(struct intel_community *community, unsigned pin);
@@ -190,13 +290,25 @@ protected:
     SInt32 intel_gpio_to_pin(UInt32 offset,
                              struct intel_community **community,
                              struct intel_padgroup **padgrp);
+    void intel_gpio_irq_mask_unmask_locked(unsigned pin, bool mask);
     void intel_gpio_irq_mask_unmask(unsigned pin, bool mask);
     bool intel_gpio_irq_set_type(unsigned pin, unsigned type);
 
     bool intel_pinctrl_add_padgroups(intel_community *community);
 
+    /*
+     * Map the MMIO window of community @index.
+     *
+     * Default path is the provider's device memory (unchanged). Platforms whose
+     * _CRS uses a QWordMemory descriptor are not materialised as device memory
+     * by the ACPI platform expert (observed on Panther Lake: a _CRS of
+     * Interrupt + QWordMemory yields getDeviceMemoryCount() == 0), so this
+     * method also knows how to map the physical range described by _CRS.
+     */
+    virtual IOMemoryMap *mapCommunityMemory(IOService *provider, unsigned int index);
+
     bool intel_pinctrl_should_save(unsigned pin);
-    void intel_pinctrl_pm_init();
+    bool intel_pinctrl_pm_init();
     void intel_pinctrl_pm_release();
     void intel_pinctrl_suspend();
     void intel_gpio_irq_init();
@@ -204,8 +316,8 @@ protected:
     UInt32 intel_gpio_update_pad_mode(IOVirtualAddress hostown, UInt32 mask, UInt32 value);
     void intel_pinctrl_resume();
 
-    void intel_gpio_community_irq_handler(struct intel_community *community, bool *firstdelay);
     void intel_gpio_pin_irq_handler(unsigned hw_pin);
+    void intel_gpio_irq_clear_unhandled();
 
     void InterruptOccurred(void *refCon, IOService *nub, int source);
 
