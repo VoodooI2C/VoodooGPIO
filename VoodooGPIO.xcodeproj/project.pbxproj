@@ -22,6 +22,8 @@
 		ACD82763219D06C20041DE1B /* VoodooGPIOCannonLakeH.hpp in Headers */ = {isa = PBXBuildFile; fileRef = ACD82761219D06C20041DE1B /* VoodooGPIOCannonLakeH.hpp */; };
 		B398E7E57B69FEF1FEBC7B6A /* VoodooGPIOAlderLakeN.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 70593253021C534521CE600C /* VoodooGPIOAlderLakeN.cpp */; };
 		B55FB5466D5EADA3C61F529B /* VoodooGPIOAlderLakeS.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 013974866DE2325AF6FE4C8E /* VoodooGPIOAlderLakeS.cpp */; };
+		7A1F0C2D5B6E4A3C9D8E7F05 /* VoodooGPIOPantherLake.hpp in Headers */ = {isa = PBXBuildFile; fileRef = 7A1F0C2D5B6E4A3C9D8E7F03 /* VoodooGPIOPantherLake.hpp */; };
+		7A1F0C2D5B6E4A3C9D8E7F04 /* VoodooGPIOPantherLake.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7A1F0C2D5B6E4A3C9D8E7F02 /* VoodooGPIOPantherLake.cpp */; };
 		BC8C9D5E58034E0314202FB9 /* VoodooGPIOAlderLakeN.hpp in Headers */ = {isa = PBXBuildFile; fileRef = 04FE1E731388CAA67AA76527 /* VoodooGPIOAlderLakeN.hpp */; };
 		D83263D1BB9C3F62849472E3 /* VoodooGPIOTigerLakeLP.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AD9DC9364C07EB2F707707D8 /* VoodooGPIOTigerLakeLP.cpp */; };
 		F10447AE1F4278CD00BA5A85 /* VoodooGPIOSunrisePointH.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F10447AC1F4278CD00BA5A85 /* VoodooGPIOSunrisePointH.cpp */; };
@@ -45,6 +47,8 @@
 		70593253021C534521CE600C /* VoodooGPIOAlderLakeN.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = VoodooGPIOAlderLakeN.cpp; sourceTree = "<group>"; };
 		81BB3B6806CF7443F43CC4A7 /* VoodooGPIOTigerLakeLP.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VoodooGPIOTigerLakeLP.hpp; sourceTree = "<group>"; };
 		A1DD789B0FB157946F716620 /* VoodooGPIOAlderLakeS.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VoodooGPIOAlderLakeS.hpp; sourceTree = "<group>"; };
+		7A1F0C2D5B6E4A3C9D8E7F02 /* VoodooGPIOPantherLake.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = VoodooGPIOPantherLake.cpp; sourceTree = "<group>"; };
+		7A1F0C2D5B6E4A3C9D8E7F03 /* VoodooGPIOPantherLake.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VoodooGPIOPantherLake.hpp; sourceTree = "<group>"; };
 		ACD8275B219D034F0041DE1B /* VoodooGPIOCannonLakeLP.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = VoodooGPIOCannonLakeLP.cpp; sourceTree = "<group>"; };
 		ACD8275C219D034F0041DE1B /* VoodooGPIOCannonLakeLP.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = VoodooGPIOCannonLakeLP.hpp; sourceTree = "<group>"; };
 		ACD82760219D06C20041DE1B /* VoodooGPIOCannonLakeH.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = VoodooGPIOCannonLakeH.cpp; sourceTree = "<group>"; };
@@ -157,6 +161,15 @@
 			name = "SunrisePoint-LP";
 			sourceTree = "<group>";
 		};
+		7A1F0C2D5B6E4A3C9D8E7F01 /* PantherLake */ = {
+			isa = PBXGroup;
+			children = (
+				7A1F0C2D5B6E4A3C9D8E7F02 /* VoodooGPIOPantherLake.cpp */,
+				7A1F0C2D5B6E4A3C9D8E7F03 /* VoodooGPIOPantherLake.hpp */,
+			);
+			path = PantherLake;
+			sourceTree = "<group>";
+		};
 		F1F172BB1F42263A00AD98FA = {
 			isa = PBXGroup;
 			children = (
@@ -179,6 +192,7 @@
 			children = (
 				2C4A6166B40D522EBEAFE8AA /* AlderLake-N */,
 				E3D8B8DC2E1F2BFD3B54433E /* AlderLake-S */,
+				7A1F0C2D5B6E4A3C9D8E7F01 /* PantherLake */,
 				AE843689ADC0C3455CDBD537 /* TigerLake-H */,
 				9C830492F75BE4DDF3878DFC /* TigerLake-LP */,
 				ACD8275F219D06AF0041DE1B /* CannonLake-H */,
@@ -224,6 +238,7 @@
 				ACD8275E219D034F0041DE1B /* VoodooGPIOCannonLakeLP.hpp in Headers */,
 				BC8C9D5E58034E0314202FB9 /* VoodooGPIOAlderLakeN.hpp in Headers */,
 				40FB11654B1E77C4B764D4AB /* VoodooGPIOAlderLakeS.hpp in Headers */,
+				7A1F0C2D5B6E4A3C9D8E7F05 /* VoodooGPIOPantherLake.hpp in Headers */,
 				A5C9A8827EC70D37D3B3FC78 /* VoodooGPIOTigerLakeH.hpp in Headers */,
 				3592104E39EAB230633C8608 /* VoodooGPIOTigerLakeLP.hpp in Headers */,
 			);
@@ -308,6 +323,7 @@
 				F1F172CB1F42263A00AD98FA /* VoodooGPIOIntel.cpp in Sources */,
 				B398E7E57B69FEF1FEBC7B6A /* VoodooGPIOAlderLakeN.cpp in Sources */,
 				B55FB5466D5EADA3C61F529B /* VoodooGPIOAlderLakeS.cpp in Sources */,
+				7A1F0C2D5B6E4A3C9D8E7F04 /* VoodooGPIOPantherLake.cpp in Sources */,
 				2D71C844E0305098A8FDFC68 /* VoodooGPIOTigerLakeH.cpp in Sources */,
 				D83263D1BB9C3F62849472E3 /* VoodooGPIOTigerLakeLP.cpp in Sources */,
 			);
