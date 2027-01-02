@@ -29,6 +29,7 @@
 
 /* Offset from pad_regs */
 #define PADCFG0                     0x000
+#define PADCFG0_RXRAW1              BIT(28)
 #define PADCFG0_RXEVCFG_SHIFT       25
 #define PADCFG0_RXEVCFG_MASK        GENMASK(26, 25)
 #define PADCFG0_RXEVCFG_LEVEL       0
@@ -327,6 +328,14 @@ bool VoodooGPIOIntel::intel_gpio_irq_set_type(unsigned pin, unsigned type) {
     }
 
     value = readl(reg);
+    const UInt32 before = value;
+
+    /*
+     * RXRAW1 makes the pad always read as 1, so an active-low interrupt never fires. Lenovo's ACPI code sets it on the
+     * touchpad's pad (SRXO in TPD0._INI and TPL1._INI) when no Windows 2012 or later _OSI string matches, as in macOS.
+     * Also make sure the receiver is on, as Linux does for every interrupt pad.
+     */
+    value &= ~(PADCFG0_RXRAW1 | PADCFG0_GPIORXDIS);
 
     /* Pmode of zero makes sure pin is muxed into the GPIO controller logic */
     value &= ~(PADCFG0_RXEVCFG_MASK | PADCFG0_RXINV | PADCFG0_PMODE_MASK);
@@ -346,6 +355,17 @@ bool VoodooGPIOIntel::intel_gpio_irq_set_type(unsigned pin, unsigned type) {
     }
 
     writel(value, reg);
+
+    /* Show in ioreg what the firmware left and what the pad accepted: a locked pad ignores the write */
+    char key[24], text[96];
+    snprintf(key, sizeof(key), "Interrupt pad %u", pin);
+    if (!getProperty(key)) {
+        snprintf(text, sizeof(text), "firmware 0x%08x, wanted 0x%08x, now 0x%08x, lock %d, host owned %d",
+                 before, value, readl(reg), intel_pad_locked(pin), intel_pad_owned_by_host(pin));
+        setProperty(key, text);
+        IOLog("%s::%s: %s\n", getName(), key, text);
+    }
+
     return true;
 }
 
